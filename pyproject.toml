@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yabus-discord-bot"
+version = "0.1.0"
+description = "YABus Discord Bot: realtime Taiwan bus info, cloud favorites, arrival reminders and remote trip tracking"
+readme = "README.md"
+requires-python = ">=3.11"
+# Same license as the YABus app (yetanotherbusapp).
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+dependencies = [
+    "discord.py>=2.4,<3",  # 2.4+: user installs (allowed_installs / allowed_contexts)
+    "httpx>=0.27,<1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[project.scripts]
+yabus-discord-bot = "yabus_bot.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/YetAnotherBusDeveloper/yabus-discord-bot"
+App = "https://github.com/YetAnotherBusDeveloper/yetanotherbusapp"
+
+[tool.setuptools.packages.find]
+include = ["yabus_bot*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
