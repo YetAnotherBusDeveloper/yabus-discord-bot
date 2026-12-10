@@ -87,7 +87,7 @@ Bot 只需要一個常駐行程（gateway 連線＋長輪詢），預估記憶�
 .venv/bin/python -m pytest
 ```
 
-- 單元測試：App 連結（與 App 的 Dart 演算法使用相同的實測向量）、格式化、BusAPI client（httpx MockTransport：權杖標頭、503 `primary_unavailable`、403 `not_linked`、429、斷線）、事件投遞（私訊、永久失敗、互動逾時後改用私訊、退避重試）、slash command payload（名稱、長度、安裝情境、zh-TW 翻譯）。
+- 單元測試：App 連結（與 App 的 Dart 演算法使用相同的實測向量）、格式化、BusAPI client（httpx MockTransport：權杖標頭、503 `primary_unavailable`、403 `not_linked`、429、斷線）、事件投遞（私訊、永久失敗、互動逾時後改用私訊、退避重試）、slash command payload（名稱、長度、安裝情境、zh-TW 翻譯）、日誌設定（`LOG_LEVEL=DEBUG` 只影響 `yabus_bot`；以合成的 gateway 事件與互動回覆走 discord.py 真實程式路徑，確認互動權杖、互動 URL 與私訊內容不進日誌）。
 - 跨 repo 整合測試 `tests/test_integration_busapi.py`：在同一個行程內啟動 BusAPI 的真實 router（暫存 SQLite、假 FCM），以 Bot 的 client 與事件 poller 跑完連結、身分不符、遠端追蹤往返、提醒觸發與私訊失敗記錄。需要指定 BusAPI checkout 並使用安裝了 BusAPI 依賴的 Python：
 
   ```bash
