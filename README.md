@@ -7,7 +7,7 @@ YABus Discord Bot：把 [YABus](https://github.com/YetAnotherBusDeveloper/yetano
 - **YouBike**：`/youbike` 依縣市與站名查可借／可還車數。
 - **YABus 帳號**：`/yabus link` 連結帳號後，`/bus favorites` 直接顯示 App 雲端同步的收藏與到站時間。
 - **到站提醒**：`/remind add` 指定路線、站牌、到站前幾分鐘；可單次或每天／平日／週末的時段；送到 Discord 私訊、YABus App 或兩者。
-- **遠端乘車追蹤**：`/track` 讓你的手機開始 YABus 背景乘車追蹤（手機上點一下通知確認），結果即時回報到 Discord。
+- **遠端乘車追蹤**：`/track` 請你的手機開始 YABus 背景乘車追蹤，在 App 內或點通知確認後，結果會回報到 Discord。
 - **無縫跳轉**：每個結果都有「在 YABus 開啟」按鈕；同一個連結在手機上開啟 App（Android App Links／iOS Universal Links），在電腦上開啟 WebApp。
 - **安裝方式**：可加入伺服器（Guild Install），也可裝在個人帳號（User Install）在任何地方使用；支援繁體中文與英文。
 
@@ -37,8 +37,8 @@ BusAPI 端的 API、設定與安全模型見 busapiserver 的 `DISCORD_BOT.md`�
 
 ## 平台限制（誠實說明）
 
-- **遠端開始追蹤需要點通知**：Android 14 起，即使收到高優先 FCM，App 也不能從背景啟動需要定位的前景服務；使用者點擊通知是允許的例外。因此 `/track` 送出的是「點一下開始」通知，而不是完全自動開始。完全自動需要「一律允許」定位與背景建立行程，涉及更嚴格的權限審查，目前沒有實作。
-- **iOS**：YABus 目前沒有 APNs 推播管道，iOS 只能在打開 App 時收到待處理的要求；`/track` 只列出支援追蹤且能接收推播的裝置（目前只有 Android App）。
+- **遠端追蹤需要使用者確認**：Android 可以點推播通知開始。Android 14 起，即使收到高優先 FCM，App 也不能從背景啟動需要定位的前景服務；使用者點擊通知是允許的例外。不會自動開始追蹤。
+- **iOS 或沒有推播的 Android**：需要支援前景聲明的 BusAPI 與 App。手機登入同一帳號後，到「設定 → 使用與更新」開啟「背景乘車提醒」與「開啟 App 時詢問遠端乘車要求」。等 `/track` 選到該裝置並送出要求後，再開啟 YABus 確認。這不是 APNs 推播，也不會開啟到站提醒。
 - **Discord 私訊**：Discord 不允許 Bot 私訊沒有共同伺服器的使用者（錯誤 50278），使用者也可能關閉私訊（50007）。只用 User Install 的人若要在 Discord 收提醒，需要與 Bot 有共同伺服器（例如 YABus 社群伺服器），否則請選擇 App 推播。
 - **互動權杖 15 分鐘**：`/track` 的回覆在 14 分鐘內會即時更新；之後只以私訊通知最終結果。
 - 以上行為的程式碼已有自動化測試，但**尚未在真實 Discord、真實手機與 FCM 上驗證**。
