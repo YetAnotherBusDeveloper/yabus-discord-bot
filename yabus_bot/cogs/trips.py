@@ -1,7 +1,7 @@
 """/track — ask your phone to start YABus trip tracking.
 
-The phone gets a notification; tapping it opens the route in YABus and starts
-the background trip monitor. (Android 14+ does not let an app start a
+The rider confirms in YABus on foreground entry or taps a notification to
+open the route and start tracking. (Android 14+ does not let an app start a
 location foreground service from the background, even for a high-priority
 push, but a notification tap is allowed.) Progress comes back through the
 BusAPI event outbox and updates this command's ephemeral response.
@@ -78,7 +78,7 @@ class DevicePicker(OwnerView):
             discord.SelectOption(
                 label=truncate(str(device.get("device_name") or device.get("device_id")), 100),
                 value=str(device.get("device_id")),
-                description=truncate(f"{device.get('push_platform') or ''}", 100) or None,
+                description=truncate(str(device.get("push_platform") or t(language, "track.in_app")), 100),
             )
             for device in devices[:25]
         ]
@@ -130,12 +130,24 @@ class TripsCog(commands.Cog):
                 ]
                 await interaction.edit_original_response(content="\n".join(lines), view=picker)
                 return
-            device = str(devices[0]["device_id"])
+            await self.send_request(
+                interaction, language, device_id=str(devices[0]["device_id"]), freshly_selected=True, **trip
+            )
+            return
         await self.send_request(interaction, language, device_id=device, **trip)
 
     async def send_request(self, interaction: discord.Interaction, language: str, *, device_id: str, routeid: str,
-                           pathid: int, board_stopid: str, dest_stopid: str) -> None:
+                           pathid: int, board_stopid: str, dest_stopid: str, freshly_selected: bool = False) -> None:
         try:
+            # Autocomplete and the five-minute picker can both go stale.
+            # A withdrawn target must not silently fall back to another phone.
+            if not freshly_selected:
+                current = startable_devices(await self.bot.api.device_targets(interaction.user.id))
+                if not any(str(target["device_id"]) == device_id for target in current):
+                    await interaction.edit_original_response(
+                        content=t(language, "track.device_unavailable"), view=None, embed=None
+                    )
+                    return
             request = await self.bot.api.create_trip_request(
                 interaction.user.id, device_id=device_id, routeid=routeid, pathid=pathid,
                 board_stopid=board_stopid, dest_stopid=dest_stopid,

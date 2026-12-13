@@ -129,14 +129,19 @@ STRINGS: dict[str, dict[str, str]] = {
     },
     # trips
     "track.no_devices": {
-        ZH: "沒有可以開始乘車追蹤的裝置。請在 Android 版 YABus App 登入帳號並允許通知（iOS 目前請直接在 App 內開始）。",
-        EN: "No device can start trip tracking. Sign in to the YABus Android app and allow notifications (on iOS, start the trip in the app).",
+        ZH: "沒有可用的裝置。請在手機登入同一個 YABus 帳號，到「設定 → 使用與更新」開啟「背景乘車提醒」與「開啟 App 時詢問遠端乘車要求」，再試一次。",
+        EN: "No device is available. Sign in to the same YABus account on your phone. In Settings → Usage and updates, enable Background trip alerts and Ask about remote trips when opening YABus, then retry.",
     },
+    "track.device_unavailable": {
+        ZH: "所選裝置目前無法開始追蹤。請在該裝置開啟 YABus，再用 /track 重新選擇。",
+        EN: "The selected device is no longer available. Open YABus on that device, then run /track again.",
+    },
+    "track.in_app": {ZH: "開啟 App 確認", EN: "Confirm in the app"},
     "track.bad_order": {ZH: "下車站必須在上車站之後（同一方向）。", EN: "The destination must come after the boarding stop (same direction)."},
     "track.title": {ZH: "乘車追蹤：{route} 往 {direction}", EN: "Trip tracking: {route} to {direction}"},
     "track.body": {ZH: "{board} → {dest}\n裝置：{device}", EN: "{board} → {dest}\nDevice: {device}"},
-    "track.status.pending": {ZH: "📨 正在傳送到手機…", EN: "📨 Sending to your phone…"},
-    "track.status.delivered": {ZH: "📱 已送達手機，請點通知開始追蹤。", EN: "📱 Delivered. Tap the notification on your phone to start."},
+    "track.status.pending": {ZH: "📨 已建立要求，等待手機確認。", EN: "📨 Request created. Waiting for your phone."},
+    "track.status.delivered": {ZH: "📱 手機已收到要求，請在 YABus 確認是否開始追蹤。", EN: "📱 Request received. Confirm in YABus on your phone to start."},
     "track.status.opened": {ZH: "👆 已在手機上開啟，正在啟動追蹤…", EN: "👆 Opened on your phone, starting tracking…"},
     "track.status.started": {ZH: "✅ 已在手機上開始乘車追蹤。", EN: "✅ Trip tracking started on your phone."},
     "track.status.declined": {ZH: "🚫 手機上拒絕了這個要求。", EN: "🚫 Declined on your phone."},
