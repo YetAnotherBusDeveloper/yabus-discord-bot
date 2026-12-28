@@ -126,9 +126,9 @@ async def test_paging_and_picking_a_stop(bot):
     turned = await press(bot, browser, "next")
     assert "第 2/2 頁" in turned.embed.footer.text and part(browser, "next").disabled
     first = part(browser, "stop").options[0]
-    assert (first.value, first.label) == ("20", "21. 第21站")
+    assert (first.value, first.label) == ("TPE1|0|21|A21", "21. 第21站")
     await press(bot, browser, "previous")
-    picked = await press(bot, browser, "stop", "3")
+    picked = await press(bot, browser, "stop", "TPE1|0|4|A4")
     assert "**西門**" in picked.embed.description
     card = picked.sent[0]
     assert card["ephemeral"] and card["embed"].title == "西門（307莒光往撫遠街）"
@@ -155,7 +155,8 @@ async def test_the_way_back_is_the_other_direction_elsewhere(world, bot):
 
 async def test_loops_do_not_repeat_menu_values(bot):
     shown = await run(bot, "bus route", route="TXG307")  # The fakes reject repeated values.
-    assert [option.value for option in part(shown.view, "stop").options] == ["0", "1", "2", "3"]
+    assert [option.value for option in part(shown.view, "stop").options] == [
+        "TXG307|0|1|T1", "TXG307|0|2|T2", "TXG307|0|3|T3", "TXG307|0|4|T1"]
 
 
 async def test_searching_for_another_route_reuses_the_message(world, bot):
@@ -185,7 +186,7 @@ async def test_alerts_are_on_the_route_itself(world, bot):
 
 async def open_card(bot):
     browser = (await run(bot, "bus route", route="TPE1")).view
-    return (await press(bot, browser, "stop", "3")).sent[0]["view"]
+    return (await press(bot, browser, "stop", "TPE1|0|4|A4")).sent[0]["view"]
 
 
 async def test_a_card_leads_to_the_route_the_stop_and_bikes(bot):
@@ -253,6 +254,15 @@ async def test_trips_start_from_a_card_after_choosing_where_to_get_off(monkeypat
     result = await pressed
     assert world.trips == [{"device_id": "7", "routeid": "TPE1", "pathid": 0, "board_stopid": "A4", "dest_stopid": "A5"}]
     assert result.embed.title == "乘車追蹤：307莒光往撫遠街"
+
+
+async def test_a_stop_is_the_one_that_was_listed_even_after_a_switch(bot):
+    browser = (await run(bot, "bus route", route="TPE1")).view
+    listed = part(browser, "stop").options[3].value
+    await press(bot, browser, "switch")  # The menu may still be open on another device.
+    picked = await press(bot, browser, "stop", listed)
+    assert picked.sent[0]["embed"].title == "西門（307莒光往撫遠街）"
+    assert browser.route.routeid == "TPE2" and browser.stopid is None
 
 
 async def test_a_loop_is_ridden_forwards(bot):
@@ -353,8 +363,22 @@ async def test_favorites_open_what_they_stand_for(world, bot):
     assert shown.deferred["ephemeral"]
     text = shown.embed.description
     assert "### 通勤" in text and "**307** 西門 → 撫遠街" in text and "🚏 西門" in text
-    titles = [(await press(bot, shown.view, "favorite", str(index))).sent[0]["embed"].title for index in range(4)]
+    titles = [(await press(bot, shown.view, "favorite", option.value)).sent[0]["embed"].title
+              for option in part(shown.view, "favorite").options]
     assert titles == ["西門（307莒光往撫遠街）", "300 往 靜宜大學", "🚏 西門｜台北市", "307莒光往撫遠街"]
+
+
+async def test_a_favorite_is_the_one_that_was_listed_even_if_they_change(world, bot):
+    station = {"type": "station", "provider": "tpe", "stationId": "1", "stationName": "西門"}
+    route = {"type": "route", "routeId": "TXG300", "routeName": "300"}
+    world.favorites = {"groups": {"通勤": [station, route], "週末": [route]}}
+    board = (await run(bot, "bus favorites")).view
+    listed = {option.label: option.value for option in part(board, "favorite").options}
+    assert list(listed) == ["西門", "300"]  # Once each, however many groups it is in.
+    world.favorites = {"groups": {"通勤": [route]}}
+    await board.load(force=True)  # A live update, not on screen yet.
+    assert (await press(bot, board, "favorite", listed["300"])).sent[0]["embed"].title == "300 往 靜宜大學"
+    assert (await press(bot, board, "favorite", listed["西門"])).sent[0]["embed"].title == "🚏 西門｜台北市"
 
 
 async def test_no_favorites_yet(bot):
@@ -389,6 +413,25 @@ async def test_reminders_are_managed_from_their_list(world, bot):
 
     await press(bot, manager, "delete")
     assert [item["reminder_id"] for item in world.reminders] == ["rem_2"]
+
+
+async def test_a_reminder_form_changes_the_reminder_it_was_opened_for(world, bot):
+    world.reminders = [
+        world.reminder(name, {"routeid": "TPE1", "pathid": 0, "stopid": stop, "threshold_minutes": 5, "channels": ["app"],
+                              "schedule": {"weekdays": [1], "start": "07:30", "end": "09:00"}})
+        for name, stop in (("rem_1", "A4"), ("rem_2", "A5"))
+    ]
+    manager = (await run(bot, "remind list")).view
+    await press(bot, manager, "reminder", "rem_1")
+    form = (await press(bot, manager, "edit")).modal
+    await press(bot, manager, "reminder", "rem_2")  # In Discord on another device, say.
+    await submit(bot, form, ["10", "07:30-09:00"])
+    assert [item["threshold_minutes"] for item in world.reminders] == [10, 5] and manager.chosen == "rem_2"
+    manager.chosen = None  # Deleted there, while the buttons here still work.
+    for button in ("toggle", "edit", "delete"):
+        part(manager, button).disabled = False
+        assert (await press(bot, manager, button)).embed.title == "我的到站提醒"
+    assert len(world.reminders) == 2 and all(item["enabled"] for item in world.reminders)
 
 
 async def test_remind_add_understands_plain_text(world, bot):

@@ -123,7 +123,8 @@ class ReminderForm(OwnerModal):
     async def on_submit(self, interaction: discord.Interaction) -> None:
         body = self.body()
         if self.manager is not None:
-            await self.manager.change(interaction, body)
+            # Not the one chosen by now: that may be another, picked while the form was open.
+            await self.manager.change(interaction, str(self.reminder["reminder_id"]), body)
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         reminder = await self.rider.bot.api.create_reminder(self.rider.id, {**self.target, **body})
@@ -172,25 +173,38 @@ class ReminderManager(OwnerView):
         self.chosen = value
         await self.show(interaction)
 
-    async def change(self, interaction: discord.Interaction, body: dict[str, Any]) -> None:
+    async def change(self, interaction: discord.Interaction, reminder_id: str, body: dict[str, Any]) -> None:
         await interaction.response.defer()
-        await self.rider.bot.api.update_reminder(self.owner_id, str(self.chosen), body)
+        await self.rider.bot.api.update_reminder(self.owner_id, reminder_id, body)
         await self._reload()
         await self.show(interaction)
 
     async def _on_toggle(self, interaction: discord.Interaction) -> None:
-        await self.change(interaction, {"enabled": not (self._current() or {}).get("enabled", True)})
+        current = self._current()
+        if current is None:  # Pressed on a copy of the list that has not caught up.
+            await self.show(interaction)
+            return
+        await self.change(interaction, str(current["reminder_id"]), {"enabled": not current.get("enabled", True)})
 
     async def _on_edit(self, interaction: discord.Interaction) -> None:
-        current = self._current() or {}
+        current = self._current()
+        if current is None:
+            await self.show(interaction)
+            return
         await interaction.response.send_modal(ReminderForm(
             self.rider, name=f"{current.get('route_name') or ''} {current.get('stop_name') or ''}", manager=self, reminder=current,
         ))
 
     async def _on_delete(self, interaction: discord.Interaction) -> None:
+        current = self._current()
+        if current is None:
+            await self.show(interaction)
+            return
+        deleted = str(current["reminder_id"])
         await interaction.response.defer()
-        await self.rider.bot.api.delete_reminder(self.owner_id, str(self.chosen))
-        self.chosen = None
+        await self.rider.bot.api.delete_reminder(self.owner_id, deleted)
+        if self.chosen == deleted:
+            self.chosen = None
         await self._reload()
         await self.show(interaction)
 

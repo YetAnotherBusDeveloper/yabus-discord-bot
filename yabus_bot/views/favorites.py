@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
 
 import discord
@@ -24,6 +26,8 @@ class FavoritesBoard(LiveView):
         self.pages = Pages(PER_PAGE)
         self.items: list[tuple[str, dict[str, Any]]] = []
         self.snapshots: dict[str, Any] = {}
+        # Every favorite a menu of this board has listed, by the option's value.
+        self._listed: dict[str, dict[str, Any]] = {}
 
     async def load(self, *, force: bool = False) -> None:
         self.items = favorite_items(await self.transit.favorites(fresh=force))
@@ -34,9 +38,11 @@ class FavoritesBoard(LiveView):
     def render(self) -> dict[str, Any]:
         language, shown = self.language, self.pages.of(self.items)
         self.clear_items()
-        self.add_select("favorite", self._on_favorite, t(language, "fav.open"), [
-            favorite_option(item, str(index)) for index, (_, item) in enumerate(shown, start=self.pages.index * PER_PAGE)
-        ], row=0)
+        # Not positions: the favorites may be changed in the app while the menu is open.
+        listed = {favorite_key(item): item for _, item in shown}
+        self._listed.update(listed)
+        self.add_select("favorite", self._on_favorite, t(language, "fav.open"),
+                        [favorite_option(item, key) for key, item in listed.items()], row=0)
         self.pages.add_buttons(self, self.items, self.redraw, row=1)
         if self.items:
             self.add_refresh_buttons(row=1)
@@ -44,9 +50,13 @@ class FavoritesBoard(LiveView):
         return {"content": None, "embed": favorites_embed(language, shown, self.snapshots, page=page), "view": self}
 
     async def _on_favorite(self, interaction: discord.Interaction, value: str) -> None:
-        _, item = self.items[int(value)]
         await self.show(interaction)  # Resets the menu, so the same favorite can be picked again.
-        await (await open_favorite(self.rider, item)).send(interaction)
+        await (await open_favorite(self.rider, self._listed[value])).send(interaction)
+
+
+def favorite_key(item: dict[str, Any]) -> str:
+    """The same for the same favorite, wherever it is in the list."""
+    return hashlib.blake2b(json.dumps(item, sort_keys=True).encode(), digest_size=12).hexdigest()
 
 
 def favorite_option(item: dict[str, Any], value: str) -> discord.SelectOption:

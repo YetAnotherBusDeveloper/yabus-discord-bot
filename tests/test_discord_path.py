@@ -196,7 +196,7 @@ async def test_a_route_from_command_to_card_to_reminder(world, discord_side):
     await side.press(message, "next")
     assert side.callbacks[-1]["type"] == UPDATE and "第 2/2 頁" in side.messages[message]["embeds"][0]["footer"]["text"]
     await side.press(message, "previous")
-    await side.press(message, "stop", "3")
+    await side.press(message, "stop", "TPE1|0|4|A4")
     card = side.newest()
     assert side.title(card) == "西門（307莒光往撫遠街）" and side.messages[card]["flags"] == EPHEMERAL
 

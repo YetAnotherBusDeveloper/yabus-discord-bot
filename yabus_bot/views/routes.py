@@ -60,14 +60,16 @@ class RouteBrowser(LiveView):
         rows = self.pages.of(path.stops)
         app_base = self.bot.config.app_link_base
         self.clear_items()
-        # Menu values are positions: a loop visits a stop twice, and Discord wants distinct values.
+        # Values name the route and direction, as the menu may be on a screen that has not caught up,
+        # and the position: a loop visits a stop twice, and Discord wants distinct values.
         self.add_select("stop", self._on_stop, t(language, "bus.select_stop"), [
             discord.SelectOption(
-                label=truncate(f"{row.seq}. {row.title(language)}", 100), value=str(index),
+                label=truncate(f"{row.seq}. {row.title(language)}", 100),
+                value=f"{self.route.routeid}|{path.pathid}|{row.seq}|{row.stopid}",
                 description=truncate(format_eta(language, row.eta, row.message, row.arriving), 100),
                 emoji="🚌" if row.plates else None,
             )
-            for index, row in enumerate(rows, start=self.pages.index * PER_PAGE)
+            for row in rows
         ], row=0)
         self.add_select("related", self._open_related, t(language, "bus.related", count=len(self.related)),
                         route_options(self.related, language), row=1)
@@ -84,9 +86,13 @@ class RouteBrowser(LiveView):
         return {"content": None, "embed": embed, "view": self}
 
     async def _on_stop(self, interaction: discord.Interaction, value: str) -> None:
-        self.stopid = self.path.stops[int(value)].stopid
+        routeid, path, _, stopid = value.split("|", 3)
+        pathid = int(path)
+        if (self.route.routeid, self.path.pathid) == (routeid, pathid):
+            self.stopid = stopid
         await self.redraw(interaction)  # Also resets the menu, so the same stop can be picked again.
-        await stops.StopCard(self.rider, self.route, self.path.pathid, self.stopid).send(interaction)
+        route = self.route if self.route.routeid == routeid else await self.transit.load_route(routeid)
+        await stops.StopCard(self.rider, route, pathid, stopid).send(interaction)
 
     async def _on_timetable(self, interaction: discord.Interaction) -> None:
         await open_below(interaction, timetables.open_timetable(self.rider, self.route.routeid, pathid=self.path.pathid))
