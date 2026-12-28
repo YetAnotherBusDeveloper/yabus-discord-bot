@@ -1,9 +1,15 @@
 """Async client for BusAPI, the only data source of the bot.
 
-Public transit endpoints need no credentials. Account endpoints are called
-with the bot's service token plus ``X-YABus-Discord-User``; BusAPI only honours
-that header for users who approved a link on the YABus website, so the bot
-never decides on its own whose data it may read.
+Public transit endpoints work without credentials, but BusAPI then budgets
+requests by IP address (60 a minute) and every Discord user would share the
+bot's. So when a service token is configured, public lookups name the person
+they are for as well, and each gets their own budget; it is not used for
+anything else.
+
+Account endpoints are called with the service token plus
+``X-YABus-Discord-User``; BusAPI only honours that header for users who
+approved a link on the YABus website, so the bot never decides on its own whose
+data it may read.
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ log = logging.getLogger(__name__)
 SERVICE_TOKEN_HEADER = "X-YABus-Service-Token"
 DISCORD_USER_HEADER = "X-YABus-Discord-User"
 USER_AGENT = f"yabus-discord-bot/{__version__} (+https://github.com/YetAnotherBusDeveloper/yabus-discord-bot)"
+CONNECT_TIMEOUT = 4.0
 
 
 class BusAPIError(Exception):
@@ -53,6 +60,11 @@ class BusAPIError(Exception):
     @property
     def is_unreachable(self) -> bool:
         return self.status == 0
+
+    @property
+    def is_outage(self) -> bool:
+        """BusAPI's trouble rather than a bad request: older data beats none."""
+        return self.is_unreachable or self.is_rate_limited or self.status >= 500
 
 
 def _error_from_response(response: httpx.Response) -> BusAPIError:
@@ -105,8 +117,10 @@ class BusAPIClient:
         self._timeout = timeout
         self._http = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
-            timeout=timeout,
-            transport=transport,
+            # Suggestions have to arrive within three seconds: keep connections open
+            # between lookups, and try again when one cannot be made.
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=60),
+            transport=transport or httpx.AsyncHTTPTransport(retries=1),
             headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
             follow_redirects=False,
         )
@@ -140,8 +154,14 @@ class BusAPIClient:
         params: dict[str, Any] | None = None,
         json: Any = None,
         timeout: float | None = None,
+        budget: int | None = None,
     ) -> Any:
-        headers = self._headers(service=service or discord_user is not None, discord_user=discord_user)
+        """``budget``: whose rate limit a public lookup counts against, if BusAPI knows the bot."""
+        if budget is not None and self._service_token:
+            headers = self._headers(service=True, discord_user=budget)
+        else:
+            headers = self._headers(service=service or discord_user is not None, discord_user=discord_user)
+        seconds = timeout if timeout is not None else self._timeout
         try:
             response = await self._http.request(
                 method,
@@ -149,7 +169,7 @@ class BusAPIClient:
                 params=params,
                 json=json,
                 headers=headers,
-                timeout=timeout if timeout is not None else self._timeout,
+                timeout=httpx.Timeout(seconds, connect=min(seconds, CONNECT_TIMEOUT)),
             )
         except httpx.TimeoutException as exc:
             raise BusAPIError(0, "timeout", "BusAPI did not answer in time.") from exc
@@ -163,33 +183,54 @@ class BusAPIClient:
 
     # --- public transit data ------------------------------------------------------------
 
-    async def search_routes(self, query: str, *, limit: int = 25) -> list[dict[str, Any]]:
-        return await self._request("GET", "/api/v1/routes", params={"query": query, "limit": limit})
+    async def _public(self, path: str, user: int | None, **params: Any) -> Any:
+        return await self._request("GET", f"/api/v1{path}", params=params or None, budget=user)
 
-    async def route_stops(self, routeid: str) -> dict[str, Any]:
-        return await self._request("GET", f"/api/v1/routes/{quote(routeid, safe='')}/stops")
+    async def search_routes(self, query: str, *, city: str | None = None, limit: int = 50,
+                            user: int | None = None) -> list[dict[str, Any]]:
+        path = f"/cities/{quote(city, safe='')}/routes" if city else "/routes"
+        return await self._public(path, user, query=query, limit=limit)
 
-    async def route_realtime(self, routeid: str) -> dict[str, Any]:
-        return await self._request(
-            "GET", f"/api/v1/routes/{quote(routeid, safe='')}/realtime", params={"prefer_cached": "true"}
-        )
+    async def route_stops(self, routeid: str, *, user: int | None = None) -> dict[str, Any]:
+        return await self._public(f"/routes/{quote(routeid, safe='')}/stops", user)
 
-    async def batch_realtime(self, routeids: list[str]) -> dict[str, Any]:
+    async def route_realtime(self, routeid: str, *, user: int | None = None) -> dict[str, Any]:
+        return await self._public(f"/routes/{quote(routeid, safe='')}/realtime", user, prefer_cached="true")
+
+    async def batch_realtime(self, routeids: list[str], *, user: int | None = None) -> dict[str, Any]:
+        """Snapshots for at most 25 routes (BusAPI's limit)."""
         if not routeids:
             return {}
-        joined = ",".join(routeids[:25])
-        payload = await self._request("GET", f"/api/v1/batchroutes/{quote(joined, safe=',')}/realtime")
+        payload = await self._public(f"/batchroutes/{quote(','.join(routeids), safe=',')}/realtime", user)
         routes = payload.get("routes") if isinstance(payload, dict) else None
         return routes if isinstance(routes, dict) else {}
 
-    async def search_stops(self, query: str, *, limit: int = 40) -> list[dict[str, Any]]:
-        return await self._request("GET", "/api/v1/stops/search", params={"query": query, "limit": limit})
+    async def route_schedule(self, routeid: str, *, user: int | None = None) -> list[dict[str, Any]]:
+        return await self._public(f"/routes/{quote(routeid, safe='')}/schedule", user)
 
-    async def bike_cities(self) -> list[dict[str, Any]]:
-        return await self._request("GET", "/api/v1/bike/cities")
+    async def route_operators(self, routeid: str, *, user: int | None = None) -> list[dict[str, Any]]:
+        return await self._public(f"/routes/{quote(routeid, safe='')}/operators", user)
 
-    async def bike_stations(self, city: str) -> list[dict[str, Any]]:
-        return await self._request("GET", "/api/v1/bike/stations", params={"city": city})
+    async def route_alerts(self, routeid: str, *, user: int | None = None) -> list[dict[str, Any]]:
+        payload = await self._public(f"/routes/{quote(routeid, safe='')}/alerts", user)
+        return list(payload.get("alerts") or [])
+
+    async def holidays(self, year: int, *, user: int | None = None) -> list[dict[str, Any]]:
+        payload = await self._public("/holidays", user, year=year)
+        return list(payload.get("holidays") or [])
+
+    async def search_stops(self, query: str, *, cities: tuple[str, ...] = (), limit: int = 100,
+                           user: int | None = None) -> list[dict[str, Any]]:
+        scope = {"cities": ",".join(cities)} if cities else {}
+        return await self._public("/stops/search", user, query=query, limit=limit, **scope)
+
+    async def resolve_station(self, city: str, stopid: str, *, user: int | None = None) -> dict[str, Any]:
+        return await self._public("/stations/resolve", user, city=city, stopid=stopid)
+
+    async def bike_stations(self, city: str, *, near: tuple[float, float] | None = None, radius: int = 0,
+                            user: int | None = None) -> list[dict[str, Any]]:
+        around = {"lat": near[0], "lon": near[1], "radius": radius} if near else {}
+        return await self._public("/bike/stations", user, city=city, **around)
 
     # --- service-only: linking and the event outbox ---------------------------------------
 

@@ -28,6 +28,7 @@ from . import applinks
 from .busapi import BusAPIClient, BusAPIError
 from .embeds import reminder_expired_embed, reminder_fired_embed, trip_embed
 from .i18n import ZH, t
+from .views.stops import StopNowButton
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +78,9 @@ class TripInteractionRegistry:
 
     def forget(self, request_id: str) -> None:
         self._items.pop(request_id, None)
+
+    def __contains__(self, request_id: str) -> bool:
+        return request_id in self._items
 
 
 class UserLanguages:
@@ -133,8 +137,18 @@ def classify_discord_error(exc: discord.HTTPException) -> DeliveryError:
 def _link_view(language: str, url: str | None) -> discord.ui.View | None:
     if not url:
         return None
-    view = discord.ui.View()
+    # No timeout: there is nothing to wait for, and one would unregister StopNowButton.
+    view = discord.ui.View(timeout=None)
     view.add_item(discord.ui.Button(style=discord.ButtonStyle.link, label=t(language, "common.open_app"), url=url, emoji="📱"))
+    return view
+
+
+def _reminder_view(language: str, url: str | None, payload: dict[str, Any]) -> discord.ui.View | None:
+    view = _link_view(language, url)
+    routeid, pathid, stopid = payload.get("routeid"), payload.get("pathid"), payload.get("stopid")
+    if routeid is not None and pathid is not None and stopid is not None:
+        view = view or discord.ui.View(timeout=None)
+        view.add_item(StopNowButton(language, str(routeid), int(pathid), str(stopid)))
     return view
 
 
@@ -154,7 +168,7 @@ class EventDispatcher:
         language = self.languages.get(user_id)
         if kind == "arrival_reminder":
             await self.sink.dm(user_id, embed=reminder_fired_embed(language, payload),
-                               view=_link_view(language, applinks.absolute(self.app_base, payload.get("app_link"))))
+                               view=_reminder_view(language, applinks.absolute(self.app_base, payload.get("app_link")), payload))
         elif kind == "arrival_reminder_expired":
             await self.sink.dm(user_id, embed=reminder_expired_embed(language, payload), view=None)
         elif kind == "trip_request_status":
@@ -210,12 +224,18 @@ class EventPoller:
             try:
                 await self.dispatcher.deliver(event)
             except DeliveryError as exc:
-                failed.append({"id": event_id, "error": str(exc)[:290], "permanent": exc.permanent})
+                failure = {"error": str(exc)[:290], "permanent": exc.permanent}
             except Exception as exc:  # noqa: BLE001 - one bad event must not stop the loop
                 log.exception("event %s delivery crashed", event_id)
-                failed.append({"id": event_id, "error": f"bot error: {type(exc).__name__}", "permanent": False})
+                failure = {"error": f"bot error: {type(exc).__name__}", "permanent": False}
             else:
                 delivered.append(event_id)
+                continue
+            if "attempt" in event:
+                # Otherwise BusAPI takes this for the first attempt's failure and
+                # ignores it from the second one on.
+                failure["attempt"] = event["attempt"]
+            failed.append({"id": event_id, **failure})
         if delivered or failed:
             await self.api.ack_events(delivered=delivered, failed=failed)
         return {"delivered": len(delivered), "failed": len(failed)}
