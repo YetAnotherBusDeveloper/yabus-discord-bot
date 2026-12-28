@@ -18,10 +18,11 @@ from discord.ext import commands
 from .. import applinks
 from ..busapi import BusAPIError
 from ..embeds import trip_embed
-from ..formatting import discord_time, truncate
+from ..formatting import build_route_view, discord_time, truncate
 from ..i18n import t
-from ..ui import OwnerView, error_text, language_of, link_button, reply_error
-from .transit import parse_path_stop, route_autocomplete_choices, stop_choices
+from ..lookup import as_choices, in_time, pick_route, pick_stop, suggest_routes, suggest_stops
+from ..search import is_route_id, parse_path_stop
+from ..ui import OwnerView, Rider, UserError, error_text, language_of, reply_error
 
 if TYPE_CHECKING:
     from ..bot import YABusBot
@@ -43,14 +44,16 @@ class TripControls(OwnerView):
         self.language = language
         self.request = request
         if request.get("status") in OPEN_STATUSES:
-            cancel = discord.ui.Button(label=t(language, "common.cancel"), style=discord.ButtonStyle.danger, emoji="✖️")
-            cancel.callback = self._on_cancel  # type: ignore[method-assign]
-            self.add_item(cancel)
-        link = link_button(t(language, "common.open_app"), applinks.absolute(bot.config.app_link_base, request.get("app_link")))
-        if link is not None:
-            self.add_item(link)
+            self.add_button("cancel", self._on_cancel, t(language, "common.cancel"), emoji="✖️", style=discord.ButtonStyle.danger)
+        self.add_link(t(language, "common.open_app"), applinks.absolute(bot.config.app_link_base, request.get("app_link")))
+
+    async def on_timeout(self) -> None:
+        # Once the phone has answered, its outcome is on this message instead.
+        if str(self.request["request_id"]) in self.bot.trip_registry:
+            await super().on_timeout()
 
     async def _on_cancel(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer()
         try:
             updated = await self.bot.api.cancel_trip_request(interaction.user.id, str(self.request["request_id"]))
         except BusAPIError as exc:
@@ -61,9 +64,8 @@ class TripControls(OwnerView):
                 raise
         self.bot.trip_registry.forget(str(self.request["request_id"]))
         view = TripControls(self.bot, self.owner_id, self.language, updated)
-        await interaction.response.edit_message(embed=trip_embed(self.language, updated), view=view)
+        await interaction.edit_original_response(embed=trip_embed(self.language, updated), view=view)
         self.stop()
-
 
 
 class DevicePicker(OwnerView):
@@ -98,20 +100,39 @@ class TripsCog(commands.Cog):
         self.bot = bot
 
     @app_commands.command(name="track", description="Start trip tracking on your phone")
-    @app_commands.describe(route="Route name or number", board="Boarding stop", dest="Destination stop",
-                           device="Phone to start tracking on")
+    @app_commands.describe(route="Route number or name; add a city to narrow it down: 台中 300", board="Boarding stop",
+                           dest="Destination stop", device="Phone to start tracking on")
+    @app_commands.autocomplete(route=suggest_routes)
     async def track(self, interaction: discord.Interaction, route: str, board: str, dest: str,
                     device: str | None = None) -> None:
-        language = language_of(interaction)
-        boarding, destination = parse_path_stop(board), parse_path_stop(dest)
-        if boarding is None or destination is None:
-            await interaction.response.send_message(t(language, "error.stop_not_found"), ephemeral=True)
-            return
-        if boarding[0] != destination[0] or boarding[1] == destination[1]:
-            await interaction.response.send_message(t(language, "track.bad_order"), ephemeral=True)
-            return
+        rider = Rider(self.bot, interaction.user.id, language_of(interaction))
         await interaction.response.defer(ephemeral=True, thinking=True)
-        trip = {"routeid": route.strip(), "pathid": boarding[0], "board_stopid": boarding[1], "dest_stopid": destination[1]}
+        trip = await self.settle(rider, interaction, route.strip(), board, dest)
+        if trip is not None:
+            await self.start(interaction, rider.language, trip, device)
+
+    async def settle(self, rider: Rider, interaction: discord.Interaction, route: str, board: str,
+                     dest: str) -> dict[str, Any] | None:
+        """The trip meant by suggestions or typed text, asking about what is not clear."""
+        boarding, destination = parse_path_stop(board), parse_path_stop(dest)
+        if not is_route_id(route) or boarding is None or destination is None:
+            routeid = await pick_route(rider, interaction, route)
+            if routeid is None:
+                return None
+            route, view = routeid, build_route_view(await rider.transit.route_static(routeid), None)
+            boarding = await pick_stop(rider, interaction, view, board, pathid=destination[0] if destination else None)
+            if boarding is None:
+                return None
+            destination = await pick_stop(rider, interaction, view, dest, pathid=boarding[0])
+            if destination is None:
+                return None
+        if boarding[0] != destination[0] or boarding[1] == destination[1]:
+            raise UserError("track.bad_order")
+        return {"routeid": route, "pathid": boarding[0], "board_stopid": boarding[1], "dest_stopid": destination[1]}
+
+    async def start(self, interaction: discord.Interaction, language: str, trip: dict[str, Any],
+                    device: str | None = None) -> None:
+        """Send a trip to a phone, asking which one if there are several. ``interaction`` is deferred."""
         if device is None:
             try:
                 devices = startable_devices(await self.bot.api.device_targets(interaction.user.id))
@@ -145,37 +166,28 @@ class TripsCog(commands.Cog):
             return
         content = t(language, "track.duplicate") if request.get("duplicate") else None
         view = TripControls(self.bot, interaction.user.id, language, request)
-        message = await interaction.edit_original_response(content=content, embed=trip_embed(language, request), view=view)
-        view.message = message
+        await interaction.edit_original_response(content=content, embed=trip_embed(language, request), view=view)
+        view.drawn_by(interaction)
         if request.get("status") in OPEN_STATUSES:
             # Status events from BusAPI edit this response while the token lives.
             self.bot.trip_registry.remember(str(request["request_id"]), interaction, language)
 
-    @track.autocomplete("route")
-    async def route_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
-        return await route_autocomplete_choices(self.bot, current)
-
     @track.autocomplete("board")
     async def board_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
-        return await stop_choices(self.bot, getattr(interaction.namespace, "route", None), current)
+        return await suggest_stops(interaction, current)
 
     @track.autocomplete("dest")
     async def dest_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
-        after = parse_path_stop(getattr(interaction.namespace, "board", None))
-        return await stop_choices(self.bot, getattr(interaction.namespace, "route", None), current, after=after)
+        return await suggest_stops(interaction, current, after=parse_path_stop(getattr(interaction.namespace, "board", None)))
 
     @track.autocomplete("device")
     async def device_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
-        try:
-            devices = startable_devices(await self.bot.api.device_targets(interaction.user.id))
-        except BusAPIError:
-            return []
-        needle = current.strip().lower()
-        return [
-            app_commands.Choice(name=truncate(str(d.get("device_name") or d.get("device_id")), 100), value=str(d["device_id"]))
-            for d in devices
-            if not needle or needle in str(d.get("device_name") or "").lower()
-        ][:25]
+        devices = await in_time(self.bot.api.device_targets(interaction.user.id), [])
+        return as_choices(
+            (str(d.get("device_name") or d.get("device_id")), str(d["device_id"]))
+            for d in startable_devices(devices)
+            if current.strip().lower() in str(d.get("device_name") or "").lower()
+        )
 
 
 async def setup(bot: YABusBot) -> None:

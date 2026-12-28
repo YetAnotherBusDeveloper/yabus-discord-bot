@@ -1,4 +1,4 @@
-"""/yabus link | unlink | status | about.
+"""/yabus link | unlink | status | help | about.
 
 Linking never trusts the Discord user ID on its own: the bot only asks BusAPI
 for a one-time code, and the user approves it on the YABus website while
@@ -7,6 +7,7 @@ signed in to an account that already owns this Discord identity.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 import discord
@@ -14,9 +15,9 @@ from discord import app_commands
 from discord.ext import commands
 
 from ..busapi import BusAPIError
-from ..formatting import EMBED_COLOR, discord_time
-from ..i18n import t
-from ..ui import language_of, link_button, reply_error
+from ..formatting import EMBED_COLOR, truncate
+from ..i18n import command_description, mention, t
+from ..ui import Rider, is_not_linked, link_button, send_link_request
 
 if TYPE_CHECKING:
     from ..bot import YABusBot
@@ -36,85 +37,71 @@ class AccountCog(commands.GroupCog, group_name="yabus", group_description="Your 
 
     @app_commands.command(name="link", description="Link your YABus account")
     async def link(self, interaction: discord.Interaction) -> None:
-        language = language_of(interaction)
+        rider = Rider.of(interaction)
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            status = await self.bot.api.status(interaction.user.id)
+            status = await self.bot.api.status(rider.id)
         except BusAPIError as exc:
-            if not (exc.is_not_linked or exc.code == "auth_required"):
-                await reply_error(interaction, exc)
-                return
-        else:
-            await interaction.followup.send(
-                t(language, "link.already", name=status.get("display_name") or "YABus"), ephemeral=True
-            )
+            if not is_not_linked(exc):
+                raise
+            await send_link_request(interaction, rider.language)
             return
-        try:
-            request = await self.bot.api.create_link_request(interaction.user.id, interaction.user.name)
-        except BusAPIError as exc:
-            await reply_error(interaction, exc)
-            return
-        embed = discord.Embed(
-            title=t(language, "link.title"),
-            description=t(language, "link.body", expires=discord_time(request.get("expires_at"))),
-            color=EMBED_COLOR,
+        await interaction.followup.send(
+            t(rider.language, "link.already", name=status.get("display_name") or "YABus"), ephemeral=True
         )
-        view = discord.ui.View()
-        button = link_button(t(language, "link.button"), request.get("url"), emoji="🔗")
-        if button is not None:
-            view.add_item(button)
-        # Ephemeral: the code is personal and single-use.
-        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
     @app_commands.command(name="unlink", description="Unlink your YABus account")
     async def unlink(self, interaction: discord.Interaction) -> None:
-        language = language_of(interaction)
+        rider = Rider.of(interaction)
         await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            revoked = await self.bot.api.unlink(interaction.user.id)
-        except BusAPIError as exc:
-            await reply_error(interaction, exc)
-            return
-        await interaction.followup.send(t(language, "unlink.done" if revoked else "unlink.none"), ephemeral=True)
+        revoked = await self.bot.api.unlink(rider.id)
+        rider.transit.forget_account()
+        await interaction.followup.send(t(rider.language, "unlink.done" if revoked else "unlink.none"), ephemeral=True)
 
     @app_commands.command(name="status", description="Show the linked YABus account")
     async def status(self, interaction: discord.Interaction) -> None:
-        language = language_of(interaction)
+        rider = Rider.of(interaction)
         await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            status = await self.bot.api.status(interaction.user.id)
-        except BusAPIError as exc:
-            await reply_error(interaction, exc)
-            return
-        scopes = "、".join(SCOPE_LABELS.get(scope, {}).get(language, scope) for scope in status.get("scopes") or [])
+        status = await self.bot.api.status(rider.id)
+        scopes = "、".join(SCOPE_LABELS.get(scope, {}).get(rider.language, scope) for scope in status.get("scopes") or [])
         await interaction.followup.send(
-            t(language, "status.linked", name=status.get("display_name") or "YABus", scopes=scopes or "-"),
+            t(rider.language, "status.linked", name=status.get("display_name") or "YABus", scopes=scopes or "-"),
             ephemeral=True,
         )
 
+    @app_commands.command(name="help", description="What this bot can do")
+    async def help(self, interaction: discord.Interaction) -> None:
+        language = Rider.of(interaction).language
+        embed = discord.Embed(title=t(language, "help.title"), color=EMBED_COLOR,
+                              description=truncate(t(language, "help.tips"), 4000))
+        for command in self.bot.tree.get_commands():
+            if isinstance(command, app_commands.ContextMenu):
+                continue
+            lines = "\n".join(
+                f"{mention(language, leaf.qualified_name)}　{command_description(language, leaf.description)}"
+                for leaf in _leaves(command)
+            )
+            embed.add_field(name=command_description(language, command.description), value=truncate(lines, 1024), inline=False)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
     @app_commands.command(name="about", description="About the YABus bot")
     async def about(self, interaction: discord.Interaction) -> None:
-        language = language_of(interaction)
-        base = self.bot.config.app_link_base
-        if language == "en":
-            text = (
-                "**YABus** — realtime buses for Taiwan.\n"
-                "This bot only reads public transit data and, after you link your account, the favorites, "
-                "reminders and trip requests you allowed. It never sees your location and stores nothing about you; "
-                "revoke access any time on the YABus account page or with `/yabus unlink`."
-            )
-        else:
-            text = (
-                "**YABus**：台灣公車即時資訊。\n"
-                "這個 Bot 只讀取公開的交通資料；連結帳號後，才會讀取你允許的收藏、提醒與乘車追蹤要求。"
-                "Bot 不會取得你的位置，也不保存你的任何資料；隨時可以在 YABus 帳戶頁或用 `/yabus unlink` 取消連結。"
-            )
+        language = Rider.of(interaction).language
         view = discord.ui.View()
-        for label, url in (("YABus WebApp", base), ("GitHub", "https://github.com/YetAnotherBusDeveloper/yabus-discord-bot")):
+        for label, url in (("YABus WebApp", self.bot.config.app_link_base),
+                           ("GitHub", "https://github.com/YetAnotherBusDeveloper/yabus-discord-bot")):
             button = link_button(label, url, emoji=None)
             if button is not None:
                 view.add_item(button)
-        await interaction.response.send_message(text, view=view, ephemeral=True)
+        await interaction.response.send_message(t(language, "about.body"), view=view, ephemeral=True)
+
+
+def _leaves(command: app_commands.Command | app_commands.Group) -> Iterator[app_commands.Command]:
+    if isinstance(command, app_commands.Command):
+        yield command
+        return
+    for child in command.commands:
+        yield from _leaves(child)
 
 
 async def setup(bot: YABusBot) -> None:
