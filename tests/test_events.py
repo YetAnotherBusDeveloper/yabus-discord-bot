@@ -97,6 +97,25 @@ async def test_reminder_is_sent_by_dm_with_an_app_link_and_acked():
     assert view.children[0].url == "https://busapp.example/route/tpe/355841368?routeId=TPE307&stopId=1003"
 
 
+async def test_a_reminder_says_when_the_bus_is_due_not_how_soon():
+    sink = FakeSink()
+    event = reminder_event(1)
+    event["payload"] |= {"routeid": "TPE307", "pathid": 0, "stopid": "1003", "fired_at": 1000}
+    await dispatcher(sink).deliver(event)
+    _, embed, view = sink.dms[0]
+    assert embed.description == "307 往 撫遠街\n預計 <t:1240:t>（<t:1240:R>）到站。"
+    # A button that needs nothing remembered, so it survives a restart.
+    assert view.children[1].custom_id == "stop:TPE307:0:1003" and view.timeout is None
+
+
+async def test_failures_name_the_attempt_they_belong_to():
+    """BusAPI ignores a failure of an attempt it has moved on from."""
+    sink = FakeSink(dm_error=DeliveryError("discord 500", permanent=False))
+    api = FakeAPI([[{**reminder_event(5), "attempt": 3}]])
+    await EventPoller(api, dispatcher(sink)).run_once()
+    assert api.acks == [([], [{"id": 5, "error": "discord 500", "permanent": False, "attempt": 3}])]
+
+
 async def test_closed_dms_are_reported_as_permanent_failures():
     sink = FakeSink(dm_error=DeliveryError("discord 50278: no mutual guilds", permanent=True))
     api = FakeAPI([[reminder_event(5)]])
