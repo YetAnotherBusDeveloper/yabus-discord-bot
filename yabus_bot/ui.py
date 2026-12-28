@@ -305,7 +305,11 @@ class LiveView(OwnerView):
         return self._live is not None
 
     async def load(self, *, force: bool = False) -> None:
-        """Fetch the data :meth:`render` shows."""
+        """Fetch the data :meth:`render` shows.
+
+        If the rider moves on to something else meanwhile, what was fetched has
+        to be dropped: a live update must not take them back.
+        """
         raise NotImplementedError
 
     async def redraw(self, interaction: discord.Interaction, *, force: bool = False) -> None:

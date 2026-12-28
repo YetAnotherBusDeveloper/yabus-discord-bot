@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from yabus_bot.services import TransitData
 from yabus_bot.ui import LiveView, Rider
 from yabus_bot.views.stops import open_card as open_stop
 
@@ -523,6 +524,41 @@ async def test_only_one_live_view_per_person(monkeypatch, bot):
     await press(bot, second, "live")
     await asyncio.sleep(0.05)
     assert not first.is_live and second.is_live and bot.live_views == {USER: second}
+
+
+async def test_a_late_update_does_not_take_the_rider_back(monkeypatch, bot):
+    browser = (await run(bot, "bus route", route="TPE1")).view
+    board = (await run(bot, "bus stop", name="TPE:西門")).view
+    direct = (await run(bot, "bus between", origin="TPE:板橋前站", dest="TPE:西門")).view
+    arrived = asyncio.Event()
+
+    def slowly(lookup):
+        async def wait(*args, **kwargs):
+            found = await lookup(*args, **kwargs)
+            await arrived.wait()
+            return found
+        return wait
+
+    with monkeypatch.context() as held_up:
+        for name in ("load_route", "stop_board", "direct"):
+            held_up.setattr(TransitData, name, slowly(getattr(TransitData, name)))
+        updates = [asyncio.create_task(view.load(force=True)) for view in (browser, board, direct)]
+        await asyncio.sleep(0.05)
+    await press(bot, browser, "switch")
+    await submit(bot, (await press(bot, board, "search")).modal, ["台中 科博館"])
+    await press(bot, direct, "swap")
+    assert not any(update.done() for update in updates)
+    arrived.set()
+    await asyncio.gather(*updates)
+    assert browser.route.routeid == "TPE2" and board.data.place.value == "TXG:科博館"
+    assert direct.title().startswith("西門 → 板橋前站") and [call.routeid for call in direct.data.calls] == ["TPE2"]
+
+
+async def test_swapping_twice_at_once_swaps_once(bot):
+    direct = (await run(bot, "bus between", origin="TPE:板橋前站", dest="TPE:西門")).view
+    await asyncio.gather(press(bot, direct, "swap"), press(bot, direct, "swap"))
+    assert (direct.origin, direct.dest) == ("TPE:西門", "TPE:板橋前站")
+    assert [call.routeid for call in direct.data.calls] == ["TPE2"]
 
 
 async def test_a_live_view_leaves_the_message_to_a_question(monkeypatch, bot):

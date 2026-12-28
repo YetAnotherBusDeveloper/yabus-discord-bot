@@ -230,7 +230,10 @@ class StopBoard(CallsBoard):
         self.bot.recent.add_stop(self.owner_id, data.place)
 
     async def load(self, *, force: bool = False) -> None:
-        self.data = await self.transit.stop_board(self.data.place)
+        place = self.data.place
+        data = await self.transit.stop_board(place)
+        if self.data.place.value == place.value:
+            self.data = data
 
     def title(self) -> str:
         return board_title(self.language, self.data)
@@ -283,7 +286,10 @@ class DirectBoard(CallsBoard):
         self.origin, self.dest, self.city = origin, dest, city
 
     async def load(self, *, force: bool = False) -> None:
-        self.data = await self.transit.direct(self.origin, self.dest, self.city)
+        ends = self.origin, self.dest
+        data = await self.transit.direct(*ends, self.city)
+        if (self.origin, self.dest) == ends:
+            self.data = data
 
     def title(self) -> str:
         origin, dest = self.only_name("stop") or _end_name(self.origin), self.only_name("dest") or _end_name(self.dest)
@@ -294,8 +300,9 @@ class DirectBoard(CallsBoard):
 
     async def _on_swap(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()
-        self.replace(await _find_direct(self.rider, self.dest, self.origin, self.city))
-        self.origin, self.dest = self.dest, self.origin
+        origin, dest = self.dest, self.origin
+        self.replace(await _find_direct(self.rider, origin, dest, self.city))
+        self.origin, self.dest = origin, dest  # Not swapped here: pressed twice, that would undo it.
         await self.show(interaction)
 
 

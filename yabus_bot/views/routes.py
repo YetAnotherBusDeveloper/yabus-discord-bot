@@ -50,7 +50,10 @@ class RouteBrowser(LiveView):
         return path or self.route.paths[0]
 
     async def load(self, *, force: bool = False) -> None:
-        self.route = await self.transit.load_route(self.route.routeid, force=force)
+        routeid = self.route.routeid
+        route = await self.transit.load_route(routeid, force=force)
+        if self.route.routeid == routeid:
+            self.route = route
 
     def render(self) -> dict[str, Any]:
         language, path = self.language, self.path

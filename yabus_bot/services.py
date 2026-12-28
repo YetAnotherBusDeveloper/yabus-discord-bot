@@ -348,14 +348,17 @@ class TransitData:
             rows = [*rows, *(await within(self.NATIONWIDE_WITHIN, nationwide, []) if rows else await nationwide)]
         return stop_places(rows, preferred)
 
-    async def _whole(self, query: str, region: str) -> tuple[list[dict[str, Any]], bool]:
+    async def _whole(self, query: str, region: str, *, exact: bool = False) -> tuple[list[dict[str, Any]], bool]:
         """A city's own search rows, and whether that is all there is.
 
+        ``exact``: whether all stops of that very name are there is enough.
+
         One big interchange can fill a search. The station lookup has no such
-        cap, but takes several seconds and knows only one physical station.
+        cap, but takes several seconds and knows only one physical station, not
+        what else the search had no room for.
         """
         rows = await self._search_stops(query, (region,))
-        if len(rows) < STOP_ROWS:
+        if len(rows) < STOP_ROWS or (exact and _has_all_named(query, rows)):
             return rows, True
         name, stopid = rows[0]["stop_name"], str(rows[0]["stopid"])
         if any(regions.normalize(row["stop_name"]) != regions.normalize(name) for row in rows):
@@ -372,7 +375,7 @@ class TransitData:
                     **route, "stop_name": name, "stop_name_en": rows[0].get("stop_name_en"),
                     "lat": side.get("lat"), "lon": side.get("lon"), "city_code": region,
                 })
-        return list(known.values()), True
+        return list(known.values()), exact
 
     async def _nearby(self, query: str, region: str, *, exact: bool = False) -> tuple[list[dict[str, Any]], bool]:
         """Search rows of the cities around one, and whether that is all there is.
@@ -402,9 +405,8 @@ class TransitData:
     async def _rows_at(self, name: str, region: str) -> tuple[list[dict[str, Any]], bool]:
         """Rows of one stop, and whether some may be missing."""
         (home, whole), (nearby, nearby_whole) = await asyncio.gather(
-            self._whole(name, region), self._nearby(name, region, exact=True)
+            self._whole(name, region, exact=True), self._nearby(name, region, exact=True)
         )
-        whole = whole or _has_all_named(name, home)
         return rows_at([*home, *nearby], name, region), not (whole and nearby_whole)
 
     async def stop_board(self, place: StopPlace) -> StopBoardData:

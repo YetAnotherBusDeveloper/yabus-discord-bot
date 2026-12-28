@@ -123,10 +123,11 @@ async def test_big_interchanges_are_completed_from_the_station_lookup(world, tra
     board = await transit.stop_board(StopPlace("西門", "TPE"))
     assert len(board.calls) == 101 and not board.partial
     assert sum(call.routeid == "TPE2" for call in board.calls) == 1
-    # Neither a ride from there nor a live board looks it up again.
-    for origin in ("TPE:西門", "台北 西門", "西門"):
+    # Neither a ride from there nor a live board looks it up again. Typed text also means
+    # stops the search had no room for, such as "西門國小", which the station lookup does not know.
+    for origin, partial in (("TPE:西門", False), ("台北 西門", True), ("西門", True)):
         ride = await transit.direct(origin, "TPE:板橋前站", "TPE")
-        assert [call.routeid for call in ride.calls] == ["TPE2"] and not ride.partial
+        assert [call.routeid for call in ride.calls] == ["TPE2"] and ride.partial == partial
     assert len(looked_up) == 1
     await transit.api.aclose()
 
