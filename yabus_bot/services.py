@@ -52,6 +52,11 @@ STOP_ROWS = 100
 BATCH = 25
 
 
+def _has_all_named(name: str, rows: list[dict[str, Any]]) -> bool:
+    """Whether a full search still has every stop of exactly this name: they come first, so if anything follows them."""
+    return regions.normalize(rows[-1]["stop_name"]) != regions.normalize(name)
+
+
 def _is_outage(exc: Exception) -> bool:
     return isinstance(exc, BusAPIError) and exc.is_outage
 
@@ -365,34 +370,38 @@ class TransitData:
                 })
         return list(known.values()), True
 
-    async def _nearby(self, query: str, region: str) -> list[dict[str, Any]] | None:
-        """Search rows of the cities around one; None if those took too long.
+    async def _nearby(self, query: str, region: str, *, exact: bool = False) -> tuple[list[dict[str, Any]], bool]:
+        """Search rows of the cities around one, and whether that is all there is.
+
+        ``exact``: whether all stops of that very name are there is enough.
 
         Not together with the city's own: a search covering more cities takes
         longer, yet has no more room.
         """
         _, *others = regions.with_neighbours(region)
 
-        async def search() -> list[dict[str, Any]]:
+        async def search() -> tuple[list[dict[str, Any]], bool]:
             rows = await self._search_stops(query, tuple(others))
             if len(rows) < STOP_ROWS:
-                return rows
+                return rows, True
             parts = await asyncio.gather(*(self._search_stops(query, (code,)) for code in others))
-            return [row for part in parts for row in part]
+            whole = all(len(part) < STOP_ROWS or (exact and _has_all_named(query, part)) for part in parts)
+            return [row for part in parts for row in part], whole
 
-        return await within(self.COMPLETE_WITHIN, search(), None) if others else []
+        return await within(self.COMPLETE_WITHIN, search(), ([], False)) if others else ([], True)
 
     async def _rows_like(self, text: str, region: str) -> tuple[list[dict[str, Any]], bool]:
         """Rows of every stop with ``text`` in its name, in and around a city, and whether some may be missing."""
-        (home, whole), nearby = await asyncio.gather(self._whole(text, region), self._nearby(text, region))
-        return [*home, *(nearby or [])], not whole or nearby is None
+        (home, whole), (nearby, nearby_whole) = await asyncio.gather(self._whole(text, region), self._nearby(text, region))
+        return [*home, *nearby], not (whole and nearby_whole)
 
     async def _rows_at(self, name: str, region: str) -> tuple[list[dict[str, Any]], bool]:
         """Rows of one stop, and whether some may be missing."""
-        (home, whole), nearby = await asyncio.gather(self._whole(name, region), self._nearby(name, region))
-        # Exact matches come first, so with anything after them they are all there.
-        whole = whole or regions.normalize(home[-1]["stop_name"]) != regions.normalize(name)
-        return rows_at([*home, *(nearby or [])], name, region), not whole or nearby is None
+        (home, whole), (nearby, nearby_whole) = await asyncio.gather(
+            self._whole(name, region), self._nearby(name, region, exact=True)
+        )
+        whole = whole or _has_all_named(name, home)
+        return rows_at([*home, *nearby], name, region), not (whole and nearby_whole)
 
     async def stop_board(self, place: StopPlace) -> StopBoardData:
         """Every route at a place with its next arrival, soonest first."""

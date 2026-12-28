@@ -145,6 +145,26 @@ async def test_a_slow_station_lookup_does_not_hold_up_the_board(world, transit):
     await transit.api.aclose()
 
 
+@pytest.mark.parametrize(("last", "board_partial"), [("西門", True), ("西門國小", False)])
+async def test_a_neighbouring_city_with_no_room_left_is_not_passed_off_as_complete(world, transit, last, board_partial):
+    def handler(request):
+        cities = request.url.params.get("cities", "").split(",")
+        if request.url.path.endswith("/stops/search") and "NWT" in cities and request.url.params["query"] == "西門":
+            row = world.search_stops("西門", ["NWT"])[0]
+            rows = [{**row, "routeid": f"NWT1{number:03d}"} for number in range(100)]
+            return httpx.Response(200, json=[*rows[:-1], {**rows[-1], "stop_name": last}])
+        if "batchroutes" in request.url.path:
+            return httpx.Response(200, json={"routes": {}})
+        return world(request)
+
+    transit.api = BusAPIClient("https://busapi.test", service_token=TOKEN, transport=httpx.MockTransport(handler))
+    # Every "西門" is there if something else follows them; every stop with "西門" in its name never is.
+    assert (await transit.stop_board(StopPlace("西門", "TPE"))).partial == board_partial
+    assert (await transit.direct("TPE:西門", "TPE:板橋前站", "TPE")).partial == board_partial
+    assert (await transit.direct("台北 西門", "TPE:板橋前站", "TPE")).partial
+    await transit.api.aclose()
+
+
 async def test_either_spelling_of_tai_is_searched_for_once(world, transit):
     await transit.stop_board(StopPlace("臺北車站", "TPE"))
     before = len(world.requests)
