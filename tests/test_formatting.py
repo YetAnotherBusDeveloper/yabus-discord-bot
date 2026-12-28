@@ -115,4 +115,6 @@ def test_build_schedule_validates_times():
 def test_trip_status_text_includes_reasons_and_push_problems():
     assert trip_status_text("zh-TW", {"status": "failed", "status_reason": "permission_required"}).endswith("（需要允許定位與通知權限）")
     assert "open the app" in trip_status_text("en", {"status": "pending", "push_status": "skipped:no_push_device"})
+    assert "notification" not in trip_status_text("en", {"status": "delivered", "push_status": "skipped:no_push_device"})
+    assert "確認" in trip_status_text("zh-TW", {"status": "delivered"})
     assert trip_status_text("zh-TW", {"status": "started"}) == "✅ 已在手機上開始乘車追蹤。"

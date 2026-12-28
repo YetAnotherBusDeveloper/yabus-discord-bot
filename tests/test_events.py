@@ -134,7 +134,7 @@ async def test_trip_progress_edits_the_track_response_then_falls_back_to_dm():
     await d.deliver(trip_event(1, "delivered"))
     assert len(sink.edits) == 1 and sink.edits[0][0] is interaction
     assert sink.edits[0][2] is discord.utils.MISSING  # keep the Cancel button
-    assert "請點通知" in sink.edits[0][1].fields[0].value
+    assert "請在 YABus 確認" in sink.edits[0][1].fields[0].value
 
     # After the interaction token window, progress is dropped and outcomes go by DM.
     clock.now += 14 * 60 + 1

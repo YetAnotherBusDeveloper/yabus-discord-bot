@@ -17,6 +17,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
 import httpx
@@ -45,6 +47,7 @@ except ImportError as exc:  # pragma: no cover - depends on the environment
     pytest.skip(f"BusAPI with the Discord integration is not importable: {exc}", allow_module_level=True)
 
 from yabus_bot.busapi import BusAPIClient, BusAPIError
+from yabus_bot.cogs.trips import TripsCog
 from yabus_bot.events import DeliveryError, EventDispatcher, EventPoller, TripInteractionRegistry, UserLanguages
 
 SERVICE_TOKEN = "integration-test-service-token-0123456789"
@@ -153,10 +156,52 @@ async def test_linking_requires_approval_and_the_same_discord_identity(env):
     assert caught.value.is_not_linked
 
 
+async def test_foreground_trip_via_track_command(env):
+    api, web = env["api"], env["web"]
+    assert (await link(env)).status_code == 200
+    phone = device(env["alice"])
+    url = "/api/v1/account/devices/current/foreground-trip"
+    response = await web.put(url, headers=phone, json={"platform": "ios", "enabled": True})
+    assert response.status_code == 200, response.text
+    registry = TripInteractionRegistry()
+    cog = TripsCog(SimpleNamespace(api=api, trip_registry=registry, config=SimpleNamespace(app_link_base="https://busapp.test")))
+    interaction = SimpleNamespace(
+        locale="zh-TW", user=SimpleNamespace(id=ALICE),
+        response=SimpleNamespace(defer=AsyncMock()), edit_original_response=AsyncMock(),
+    )
+    await cog.track.callback(cog, interaction, "TPE307", "0:1001", "0:1003")
+    interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+    result = interaction.edit_original_response.await_args.kwargs
+    assert "沒有推播" in result["embed"].fields[0].value
+    request = result["view"].request
+    assert request["status"] == "pending" and request["push_status"] == "skipped:no_push_device"
+    assert not env["pushes"]
+
+    pending = await web.get("/api/v1/account/trip-requests/pending", headers=phone)
+    assert [item["status"] for item in pending.json()["requests"]] == ["delivered"]
+    sink = FakeSink()
+    poller = EventPoller(api, EventDispatcher(sink, registry, UserLanguages(), app_base="https://busapp.test"), wait=0)
+    assert await poller.run_once() == {"delivered": 1, "failed": 0}
+    progress = sink.edits[-1][1].fields[0].value
+    assert "確認" in progress and "點通知" not in progress
+    status_url = f"/api/v1/account/trip-requests/{request['request_id']}/status"
+    declined = await web.post(status_url, headers=phone, json={"status": "declined", "reason": "user_declined"})
+    assert declined.json()["status"] == "declined"
+    assert await poller.run_once() == {"delivered": 1, "failed": 0}
+    assert "拒絕" in sink.edits[-1][1].fields[0].value
+
+    # A stale autocomplete value must not send another request after opt-out.
+    await web.put(url, headers=phone, json={"platform": "ios", "enabled": False})
+    await cog.track.callback(cog, interaction, "TPE307", "0:1001", "0:1003", device=request["device_id"])
+    assert "重新選擇" in interaction.edit_original_response.await_args.kwargs["content"]
+    assert not (await web.get("/api/v1/account/trip-requests/pending", headers=phone)).json()["requests"]
+    assert not env["pushes"]
+
+
 async def test_remote_trip_round_trip(env):
     api, web = env["api"], env["web"]
     assert (await link(env)).status_code == 200
-    # The bot sees no startable device until the app registers push.
+    # A login alone is not a capability declaration.
     assert not any(d["can_start_trip"] for d in await api.device_targets(ALICE))
     registered = await web.put(
         "/api/v1/account/devices/current/push",
