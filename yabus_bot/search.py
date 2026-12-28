@@ -381,3 +381,41 @@ def direct_routes(from_rows: Iterable[dict[str, Any]], to_rows: Iterable[dict[st
                     "stops_between": between,
                 }
     return list(best.values())
+
+
+def doubtful_routes(from_rows: Iterable[dict[str, Any]], to_rows: Iterable[dict[str, Any]],
+                    found: Iterable[dict[str, Any]]) -> list[str]:
+    """Routes ``direct_routes`` may have been wrong to leave out.
+
+    A search knows one stop per direction. Where a loop calls at its terminal
+    twice, that is the first time, so a ride back there looks like the wrong way.
+    Most routes that look so are simply the way back of one that was ``found``;
+    in Taiwan's timetables hardly any of those (1 in 1000) has another ride.
+    """
+    right = {str(row["routeid"]) for row in found}
+    ends = {(str(row["routeid"]), int(row["pathid"])): row for row in to_rows}
+    doubtful = []
+    for row in from_rows:
+        routeid = str(row["routeid"])
+        dest = ends.get((routeid, int(row["pathid"])))
+        if dest is not None and routeid not in right and int(dest["seq"]) < int(row["seq"]):
+            doubtful.append(routeid)
+    return list(dict.fromkeys(doubtful))
+
+
+def every_call(rows: Iterable[dict[str, Any]], static: dict[str, Any], end: str) -> list[dict[str, Any]]:
+    """The rows of one route, once for each of its stops that ``end`` (a suggestion's value, or typed text) means."""
+    region, name = parse_stop_value(end)
+    wanted = regions.normalize(name if region else regions.split_region(name)[1])
+
+    def meant(stop: dict[str, Any]) -> bool:
+        zh, en = (regions.normalize(str(stop.get(key) or "")) for key in ("name", "name_en"))
+        return zh == wanted if region else wanted in zh or wanted in en
+
+    stops = {int(path["pathid"]): path.get("stops") or [] for path in static.get("paths") or []}
+    return [
+        {**row, **{key: stop.get(key) for key in ("stopid", "seq", "lat", "lon")},
+         "stop_name": stop.get("name"), "stop_name_en": stop.get("name_en")}
+        for row in rows if str(row["routeid"]) == str(static.get("routeid"))
+        for stop in stops.get(int(row["pathid"]), ()) if meant(stop)
+    ]

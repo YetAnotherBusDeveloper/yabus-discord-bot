@@ -4,6 +4,7 @@ from datetime import datetime
 import httpx
 import pytest
 
+from yabus_bot import services
 from yabus_bot.busapi import BusAPIClient, BusAPIError
 from yabus_bot.formatting import TAIPEI
 from yabus_bot.search import RouteChoice, StopPlace
@@ -208,6 +209,29 @@ async def test_direct_routes_with_ride_times(transit):
     assert [(call.routeid, call.stops_between, call.ride) for call in found.calls] == [("TPE1", 3, 180), ("TPE3", 1, 60)]
     assert (await transit.direct("西門", "TPE:板橋前站", "TPE")).calls[0].routeid == "TPE2"
     assert not (await transit.direct("西門", "科博館", "TPE")).calls
+
+
+async def test_a_ride_back_to_where_a_loop_starts_is_found(world, transit):
+    for origin, dest in (("TXG:科博館", "TXG:臺中車站"), ("台中 科博館", "台中車站")):
+        found = await transit.direct(origin, dest, "TXG")
+        # A search says stop 1 for the station; the loop is back there at stop 4.
+        assert {(call.routeid, call.pathid, call.stops_between) for call in found.calls} == {("TXG300", 1, 1), ("TXG307", 0, 2)}
+        assert not found.partial
+    # Only for the loop: route 300 goes there in its other direction.
+    assert [path for path in world.paths() if path.endswith("/stops")] == ["/routes/TXG307/stops"]
+
+
+async def test_a_loop_that_cannot_be_checked_is_admitted(world, transit, monkeypatch):
+    world.down.add("/routes/TXG307")
+    found = await transit.direct("TXG:科博館", "TXG:臺中車站", "TXG")
+    assert [call.routeid for call in found.calls] == ["TXG300"] and found.partial
+    # Nor does one search spend all the requests a rider has.
+    world.down.clear()
+    world.requests.clear()
+    monkeypatch.setattr(services, "DOUBTFUL_ROUTES", 0)
+    found = await transit.direct("TXG:科博館", "TXG:臺中車站", "TXG")
+    assert [call.routeid for call in found.calls] == ["TXG300"] and found.partial
+    assert not [path for path in world.paths() if path.endswith("/stops")]
 
 
 async def test_routes_outlive_a_busapi_outage(world, transit):

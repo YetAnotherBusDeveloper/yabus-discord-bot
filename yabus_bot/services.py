@@ -33,6 +33,8 @@ from .search import (
     best_route,
     choice_of,
     direct_routes,
+    doubtful_routes,
+    every_call,
     is_route_id,
     natural_key,
     parse_stop_value,
@@ -50,6 +52,8 @@ T = TypeVar("T")
 # BusAPI's caps: rows per stop search and routes per realtime batch.
 STOP_ROWS = 100
 BATCH = 25
+# Routes whose stops one search for direct routes looks through. Each is a request, and a rider has 60 a minute.
+DOUBTFUL_ROUTES = 20
 
 
 def _has_all_named(name: str, rows: list[dict[str, Any]]) -> bool:
@@ -428,8 +432,18 @@ class TransitData:
             return await self._rows_like(text, codes[0] if codes else home) if text else ([], False)
 
         (from_rows, from_partial), (to_rows, to_partial) = await asyncio.gather(rows(origin), rows(dest))
-        calls, realtime = await self._with_arrivals(direct_routes(from_rows, to_rows))
-        return Calls(calls=calls, realtime=realtime, partial=from_partial or to_partial)
+        found = direct_routes(from_rows, to_rows)
+        doubtful = doubtful_routes(from_rows, to_rows, found)
+        partial = from_partial or to_partial or len(doubtful) > DOUBTFUL_ROUTES
+        for static in await asyncio.gather(
+            *(within(self.COMPLETE_WITHIN, self.route_static(routeid), None) for routeid in doubtful[:DOUBTFUL_ROUTES])
+        ):
+            if static is None:
+                partial = True
+            else:
+                found += direct_routes(every_call(from_rows, static, origin), every_call(to_rows, static, dest))
+        calls, realtime = await self._with_arrivals(found)
+        return Calls(calls=calls, realtime=realtime, partial=partial)
 
     async def _with_arrivals(self, rows: list[dict[str, Any]]) -> tuple[list[StopCall], bool]:
         snapshots = await self.batch_realtime(str(row["routeid"]) for row in rows)

@@ -6,6 +6,8 @@ from yabus_bot.search import (
     best_route,
     choice_of,
     direct_routes,
+    doubtful_routes,
+    every_call,
     find_stops,
     is_route_id,
     parse_path_stop,
@@ -110,3 +112,17 @@ def test_direct_routes_run_the_right_way_and_take_the_shortest_ride():
     there = {"routeid": "R", "pathid": 0, "stopid": "b", "stop_name": "B"}
     loop = direct_routes([{**here, "seq": 1}, {**here, "seq": 9}], [{**there, "seq": 5}, {**there, "seq": 10}])
     assert [(row["seq"], row["stops_between"]) for row in loop] == [(9, 1)]
+
+
+def test_a_loop_calls_at_its_terminal_twice():
+    here, there = WORLD.search_stops("科博館", ["TXG"]), WORLD.search_stops("臺中車站", ["TXG"])
+    found = direct_routes(here, there)
+    assert [row["routeid"] for row in found] == ["TXG300"]
+    assert doubtful_routes(here, there, found) == ["TXG307"]  # Not 300, which was found the other way.
+    assert doubtful_routes(here, here, []) == []  # Nobody rides to where they are.
+    static = {"routeid": "TXG307", **WORLD.routes["TXG307"]}
+    for end in ("TXG:臺中車站", "台中 台中車站", "臺中車", "stop 臺中車站"):
+        calls = every_call(there, static, end)
+        assert [(row["routeid"], row["seq"], row["stop_name"]) for row in calls] == [("TXG307", 1, "臺中車站"), ("TXG307", 4, "臺中車站")]
+    assert every_call(there, static, "TXG:臺中車") == []  # A suggestion means that very stop.
+    assert [row["stops_between"] for row in direct_routes(here, calls)] == [2]
