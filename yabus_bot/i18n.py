@@ -273,8 +273,8 @@ STRINGS: dict[str, dict[str, str]] = {
         EN: "No device is available. Sign in to the same YABus account on your phone. In Settings → Usage and updates, enable Background trip alerts and Ask about remote trips when opening YABus, then retry.",
     },
     "track.device_unavailable": {
-        ZH: "所選裝置目前無法開始追蹤。請在該裝置開啟 YABus，再用 /track 重新選擇。",
-        EN: "The selected device is no longer available. Open YABus on that device, then run /track again.",
+        ZH: "所選裝置目前無法開始追蹤。請在該裝置開啟 YABus，再用 {/track} 重新選擇。",
+        EN: "The selected device is no longer available. Open YABus on that device, then run {/track} again.",
     },
     "track.in_app": {ZH: "開啟 App 確認", EN: "Confirm in the app"},
     "track.bad_order": {ZH: "下車站必須在上車站之後（同一方向）。", EN: "The destination must come after the boarding stop (same direction)."},

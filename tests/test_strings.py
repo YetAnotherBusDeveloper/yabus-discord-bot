@@ -21,6 +21,12 @@ def test_both_languages_are_complete():
         assert blanks[0] == blanks[1], key
 
 
+def test_commands_are_only_mentioned_as_links():
+    # Written out, a command's name would be wrong for anyone who sees it in Chinese.
+    names = "|".join({name.split()[0] for name in i18n.COMMAND_NAMES} | {"yabus", "youbike"})
+    assert not [key for key, entry in STRINGS.items() for text in entry.values() if re.search(rf"(?<![{{\w])/({names})\b", text)]
+
+
 def test_keys_in_the_code_exist_and_none_is_left_over():
     quoted = set(re.findall(r"""["']([a-z]+(?:\.[a-z_]+)+)["']""", SOURCES))
     built = set(re.findall(r"""f["']([a-z_.]+\.)\{""", SOURCES))  # f"track.status.{status}"
