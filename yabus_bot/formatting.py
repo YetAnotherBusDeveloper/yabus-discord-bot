@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from . import regions
-from .i18n import EN, t
+from .i18n import EN, STRINGS, t
 
 TAIPEI = timezone(timedelta(hours=8))
 EMBED_COLOR = 0x1E88E5
@@ -343,10 +343,20 @@ def day_label(language: str, day: date, *, holiday: bool = False) -> str:
     return f"{label} ・ {t(language, 'schedule.holiday' if holiday else 'schedule.workday')}"
 
 
+def taipei_day_clock(epoch: int | float) -> str:
+    """``M/D HH:MM`` in Taiwan, for a time that may be on another day."""
+    moment = datetime.fromtimestamp(epoch, TAIPEI)
+    return f"{moment.month}/{moment.day} {moment:%H:%M}"
+
+
 def describe_schedule(language: str, schedule: dict[str, Any], *, plain: bool = False) -> str:
     if schedule.get("type") == "once":
-        until = schedule.get("until")
+        until, start = schedule.get("until"), schedule.get("from")
         shown = taipei_clock(until) if plain and until is not None else discord_time(until, "t")
+        if start is not None:
+            # A window set up ahead (through the app or an AI assistant), e.g. tomorrow 07:30–08:30.
+            begins = taipei_day_clock(start) if plain else discord_time(start, "f")
+            return t(language, "remind.schedule.once_window", start=begins, until=shown)
         return t(language, "remind.schedule.once_until", until=shown)
     return t(
         language,
@@ -383,6 +393,9 @@ def reminder_summary(language: str, reminder: dict[str, Any], *, plain: bool = F
 
 def reminder_status_line(language: str, reminder: dict[str, Any]) -> str:
     parts = []
+    if reminder.get("source") == "mcp":
+        # Never the client's own name: whoever registered the AI client chose it.
+        parts.append(t(language, "remind.source.mcp"))
     status = reminder.get("last_status")
     if status:
         parts.append(t(language, f"remind.status.{status}"))
@@ -402,10 +415,15 @@ def trip_status_text(language: str, request: dict[str, Any]) -> str:
     text = t(language, f"track.status.{status}")
     reason = request.get("status_reason")
     if reason and status in {"failed", "declined"}:
-        text = f"{text}（{t(language, f'track.reason.{reason}')}）" if language == "zh-TW" else f"{text} ({t(language, f'track.reason.{reason}')})"
+        key = f"track.reason.{reason}"
+        explained = t(language, key) if key in STRINGS else t(language, "track.reason.other")
+        text = f"{text}（{explained}）" if language == "zh-TW" else f"{text} ({explained})"
     push = str(request.get("push_status") or "")
     if status == "pending" and push and push != "sent":
-        text = f"{text} {t(language, f'track.push.{push}')}"
+        key = f"track.push.{push}"
+        # A push state added to BusAPI later must not show up as a raw key.
+        if key in STRINGS:
+            text = f"{text} {t(language, key)}"
     return text
 
 
