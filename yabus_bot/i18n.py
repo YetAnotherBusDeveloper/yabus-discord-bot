@@ -213,6 +213,7 @@ STRINGS: dict[str, dict[str, str]] = {
         EN: "{route} · {stop} · {minutes} min before · {schedule} · via {channels}",
     },
     "remind.schedule.once_until": {ZH: "單次（{until} 前）", EN: "once (until {until})"},
+    "remind.schedule.once_window": {ZH: "單次（{start}–{until}）", EN: "once ({start}–{until})"},
     "remind.schedule.weekly": {ZH: "{days} {start}–{end}", EN: "{days} {start}–{end}"},
     "remind.days.daily": {ZH: "每天", EN: "Every day"},
     "remind.days.weekdays": {ZH: "平日", EN: "Weekdays"},
@@ -246,6 +247,7 @@ STRINGS: dict[str, dict[str, str]] = {
     "remind.delete": {ZH: "刪除", EN: "Delete"},
     "remind.deleted": {ZH: "已刪除提醒。", EN: "Reminder deleted."},
     "remind.paused": {ZH: "（已暫停）", EN: "(paused)"},
+    "remind.source.mcp": {ZH: "由 AI 助理建立", EN: "Set up by an AI assistant"},
     "remind.warn.no_push_device": {
         ZH: "⚠️ 你還沒有可接收推播的 YABus App 裝置，App 通知暫時送不到。",
         EN: "⚠️ No YABus app device can receive push notifications yet, so app alerts won't arrive.",
@@ -295,9 +297,12 @@ STRINGS: dict[str, dict[str, str]] = {
     "track.reason.unsupported": {ZH: "這台裝置不支援", EN: "not supported on this device"},
     "track.reason.active_trip": {ZH: "已經有進行中的行程", EN: "another trip is already active"},
     "track.reason.user_declined": {ZH: "使用者拒絕", EN: "declined"},
+    "track.reason.other": {ZH: "其他原因", EN: "other reason"},
     "track.push.skipped:no_push_device": {ZH: "（這台裝置沒有推播，請在手機開啟 App 查看）", EN: "(no push on that device; open the app to see it)"},
     "track.push.skipped:push_not_configured": {ZH: "（伺服器未設定推播，請在手機開啟 App 查看）", EN: "(push isn't configured on the server; open the app to see it)"},
     "track.push.failed": {ZH: "（推播傳送失敗，請在手機開啟 App 查看）", EN: "(push failed; open the app to see it)"},
+    "track.push.queued": {ZH: "（正在傳送通知）", EN: "(sending the notification)"},
+    "track.push.sending": {ZH: "（正在傳送通知）", EN: "(sending the notification)"},
     "track.duplicate": {ZH: "相同的要求已經送出，沿用原本的要求。", EN: "The same request is already pending; reusing it."},
     "track.device_hint": {ZH: "{name}（最近使用 {seen}）", EN: "{name} (last seen {seen})"},
 }

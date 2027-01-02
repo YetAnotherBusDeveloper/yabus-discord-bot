@@ -5,6 +5,7 @@ from yabus_bot.formatting import (
     bucket_estimate,
     build_route_view,
     describe_days,
+    describe_schedule,
     format_eta,
     page_of_stop,
     reminder_status_line,
@@ -93,6 +94,9 @@ def test_reminder_texts():
     assert reminder_summary("zh-TW", reminder) == "307 往 撫遠街・西門・到站前 5 分鐘・平日 07:30–09:00・送到 Discord + App"
     status = reminder_status_line("zh-TW", reminder)
     assert "無即時資料" in status and "已暫停" in status and "50278" in status
+    assert "AI" not in status
+    ai = reminder_status_line("zh-TW", {**reminder, "source": "mcp", "source_name": "Open https://evil.example"})
+    assert ai.startswith("由 AI 助理建立") and "evil" not in ai
     assert describe_days("zh-TW", [1, 3]) == "週一、三"
     assert describe_days("en", [6, 7]) == "Weekends"
 
@@ -118,3 +122,16 @@ def test_trip_status_text_includes_reasons_and_push_problems():
     assert "notification" not in trip_status_text("en", {"status": "delivered", "push_status": "skipped:no_push_device"})
     assert "確認" in trip_status_text("zh-TW", {"status": "delivered"})
     assert trip_status_text("zh-TW", {"status": "started"}) == "✅ 已在手機上開始乘車追蹤。"
+    # States BusAPI reports that have no wording of their own never show as raw keys.
+    assert trip_status_text("zh-TW", {"status": "failed", "status_reason": "other"}).endswith("（其他原因）")
+    assert trip_status_text("zh-TW", {"status": "failed", "status_reason": "brand_new"}).endswith("（其他原因）")
+    assert "track." not in trip_status_text("en", {"status": "pending", "push_status": "sending"})
+    assert "track." not in trip_status_text("en", {"status": "pending", "push_status": "skipped:expired"})
+
+
+def test_one_time_windows_set_up_ahead_show_when_they_start():
+    start = 1767310200  # 2026-01-02 07:30 in Taiwan
+    window = {"type": "once", "from": start, "until": start + 3600}
+    assert describe_schedule("zh-TW", window) == f"單次（<t:{start}:f>–<t:{start + 3600}:t>）"
+    assert describe_schedule("zh-TW", window, plain=True) == "單次（1/2 07:30–08:30）"
+    assert describe_schedule("en", {"type": "once", "until": start, "from": None}, plain=True) == "once (until 07:30)"

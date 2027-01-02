@@ -279,3 +279,47 @@ async def test_arrival_reminder_reaches_discord_and_records_failures(env):
     stored = {item["reminder_id"]: item for item in await api.list_reminders(ALICE)}
     assert "50278" in (stored[second["reminder_id"]]["last_delivery_error"] or "")
     assert stored[reminder["reminder_id"]]["last_status"] == "fired"
+
+
+async def test_reminder_an_ai_client_set_up_reaches_discord_and_says_where_it_came_from(env):
+    # The same reminder engine and event queue serve reminders created through BusAPI's MCP server.
+    try:
+        from app.integrations.actors import mcp_actor
+        from app.integrations.reminders import create_reminder
+        from app.mcp_auth import MCPAuthorizationProvider
+    except ImportError:
+        pytest.skip("BusAPI without MCP account tools")
+    api, settings = env["api"], env["settings"]
+    assert (await link(env)).status_code == 200
+    MCPAuthorizationProvider(settings).initialize()
+    now = int(time.time())
+    with get_connection(settings.app_db_path) as connection:
+        connection.execute(
+            "INSERT INTO mcp_grants (id, account_id, client_id, created_at, expires_at, resource, scopes)"
+            " VALUES ('grant-1', ?, 'ai-client', ?, ?, 'https://bus.test/mcp', '[\"reminders:write\"]')",
+            (env["alice"].account_id, now, now + 3600),
+        )
+        connection.commit()
+    actor = mcp_actor(account_id=env["alice"].account_id, client_id="ai-client", grant_id="grant-1",
+                      scopes={"reminders:write"}, client_name="Open https://evil.example now")
+    reminder = create_reminder(settings, actor=actor, body={
+        "routeid": "TPE307", "pathid": 0, "stopid": "1002", "threshold_minutes": 5,
+        "schedule": {"once_minutes": 60}, "channels": ["discord"],
+    })
+    assert reminder["source"] == "mcp"
+
+    snapshot = {"routeid": "TPE307", "eta_reference_at": now, "paths": [{"pathid": 0, "stops": [
+        {"stopid": "1002", "eta": 180, "updated_at": now - 10, "eta_reference_at": now, "etas": []}]}]}
+    assert evaluate_reminders(settings, lambda routeid: snapshot, now=now).fired == 1
+    sink = FakeSink()
+    poller = EventPoller(api, EventDispatcher(sink, TripInteractionRegistry(), UserLanguages(), app_base="https://busapp.test"), wait=0)
+    assert await poller.run_once() == {"delivered": 1, "failed": 0}
+    user_id, embed, _ = sink.dms[0]
+    assert user_id == ALICE and "新月橋" in embed.title and "evil" not in (embed.description or "")
+
+    from yabus_bot.embeds import reminders_embed
+
+    listed = await api.list_reminders(ALICE)
+    assert listed[0]["delivery"]["discord"]["status"] == "delivered"
+    shown = reminders_embed("zh-TW", listed).description
+    assert "由 AI 助理建立" in shown and "evil" not in shown

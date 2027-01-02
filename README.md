@@ -45,6 +45,7 @@ Discord ──gateway──▶ yabus-discord-bot ──HTTPS──▶ BusAPI (pr
 - **BusAPI 是唯一的資料來源**：Bot 不直接存取 BusAPI 資料庫，也不把使用者資料寫入硬碟（收藏、提醒、裝置、連結都在 BusAPI）。重新啟動或換主機都不會遺失資料，只有「最近查過」會清空。
 - **只需要 Discord gateway 連線**：沒有對外的 HTTP 端點。提醒與行程狀態由 Bot 以長輪詢（≤20 秒）向 BusAPI 取回事件並回報送達結果（ack），失敗會重試；送不到的提醒（例如私訊被關閉）會記錄在 BusAPI，使用者在 `/remind list` 或 App 中看得到原因。
 - **提醒在伺服器端判斷**：BusAPI primary 每 30 秒用即時資料判斷，同一套提醒同時服務 Discord 與 App，不需要在兩個平台各做一次。
+- **與 AI 用戶端共用**：使用者也可以透過 BusAPI 的 MCP 伺服器授權 ChatGPT、Claude 等 AI 用戶端建立提醒或傳送乘車要求。它們走同一套 service layer、資料庫與推播，不經過 Bot；AI 建立的提醒同樣出現在 `/remind list`（標示「由 AI 助理建立」，不顯示用戶端自訂的名稱），共用每個帳號 20 則的上限，也可以在這裡暫停、修改或刪除。Bot 的連結權限不因此改變。
 - **多伺服器**：BusAPI replica 會把帳號相關請求轉送給 primary；primary 停機時帳號功能回傳 `primary_unavailable`，Bot 顯示提示，公開查詢照常運作。
 
 BusAPI 端的 API、設定與安全模型見 busapiserver 的 `DISCORD_BOT.md`。
@@ -114,7 +115,7 @@ Bot 只需要一個常駐行程（gateway 連線＋長輪詢），預估記憶�
 
 - 畫面測試：以小型的模擬 BusAPI 操作每個指令、按鈕、選單與表單，並檢查每則訊息都符合 Discord 的長度與數量限制。`tests/test_discord_path.py` 另外用合成的 gateway 事件走 discord.py 的真實程式路徑，只替換 HTTP，並以中文和英文把每個指令、按鈕、選單、表單都操作一遍。
 - 單元測試：App 連結（與 App 的 Dart 演算法使用相同的實測向量）、格式化、路線與站名搜尋、快取、時刻表、BusAPI client（httpx MockTransport：權杖標頭、503 `primary_unavailable`、403 `not_linked`、429、斷線）、事件投遞（私訊、永久失敗、互動逾時後改用私訊、退避重試）、slash command payload（名稱、長度、安裝情境、中文名稱與說明、名稱不重複）、日誌設定（`LOG_LEVEL=DEBUG` 只影響 `yabus_bot`；以合成的 gateway 事件與互動回覆走 discord.py 真實程式路徑，確認互動權杖、互動 URL 與私訊內容不進日誌）。
-- 跨 repo 整合測試 `tests/test_integration_busapi.py`：在同一個行程內啟動 BusAPI 的真實 router（暫存 SQLite、假 FCM），以 Bot 的 client 與事件 poller 跑完連結、身分不符、遠端追蹤往返、提醒觸發與私訊失敗記錄。需要指定 BusAPI checkout 並使用安裝了 BusAPI 依賴的 Python：
+- 跨 repo 整合測試 `tests/test_integration_busapi.py`：在同一個行程內啟動 BusAPI 的真實 router（暫存 SQLite、假 FCM），以 Bot 的 client 與事件 poller 跑完連結、身分不符、遠端追蹤往返、提醒觸發與私訊失敗記錄，以及 AI 用戶端建立的提醒經 Bot 送達（BusAPI 沒有 MCP 帳號工具時略過）。需要指定 BusAPI checkout 並使用安裝了 BusAPI 依賴的 Python：
 
   ```bash
   BUSAPI_SRC=/path/to/busapiserver PYTHONPATH=. /path/to/busapi-venv/bin/python -m pytest tests/test_integration_busapi.py
